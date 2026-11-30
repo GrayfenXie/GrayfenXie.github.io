@@ -1,5 +1,16 @@
 // api/wxsend.js  (Vercel Node Runtime)
 const axios = require('axios');
+const { createHmac, timingSafeEqual } = require('crypto');
+
+const SIG_TTL_MS = 5 * 60 * 1000; // 签名有效期 5 分钟
+
+// 常量时间比较，避免时序侧信道
+function safeEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  const ba = Buffer.from(a);
+  const bb = Buffer.from(b);
+  return ba.length === bb.length && timingSafeEqual(ba, bb);
+}
 
 //获取微信 access_token
 const getAccessToken = async () => {
@@ -45,10 +56,27 @@ const getIpGeo = async (ip) => {
 //3. Vercel Serverless 入口
 module.exports = async function handler(req, res) {
   try {
-    const { ip, ua } = req.query;
+    const { ip, ua, geo: geoParam, ts, sig } = req.query;
     if (!ip) return res.status(400).send('缺少 ip 参数');
 
-    const geo = await getIpGeo(ip);
+    // ===== 内部签名校验（可选）=====
+    // 配置了 INTERNAL_KEY 才校验；未配置时保持原有行为，任何带 ip 的请求都能推
+    const internalKey = process.env.INTERNAL_KEY;
+    if (internalKey) {
+      const tsNum = Number(ts);
+      if (!sig || !ts || !Number.isFinite(tsNum) || Math.abs(Date.now() - tsNum) > SIG_TTL_MS) {
+        return res.status(403).send('签名缺失或已过期');
+      }
+      const expected = createHmac('sha256', internalKey)
+        .update(`${ts}|${ip}|${ua || ''}|${geoParam || ''}`)
+        .digest('hex');
+      if (!safeEqual(expected, sig)) {
+        return res.status(403).send('签名不匹配');
+      }
+    }
+
+    // 上游已经解析过归属地就复用，避免重复调用腾讯接口
+    const geo = geoParam || await getIpGeo(ip);
     const token = await getAccessToken();
     const url = `https://api.weixin.qq.com/cgi-bin/message/template/send?access_token=${token}`;
 

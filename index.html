@@ -395,7 +395,8 @@
             const now = Date.now();
             const last = +localStorage.getItem(key) || 0;
             if (now - last > 0.5 * 60 * 60 * 1000) {
-                fetch('/api/log');
+                // 页面设了 no-referrer，Referer 不会带上，这里显式传当前路径
+                fetch('/api/log?path=' + encodeURIComponent(location.pathname));
                 localStorage.setItem(key, now);
             }
         })();
