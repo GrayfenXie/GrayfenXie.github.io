@@ -1,3 +1,31 @@
+//留言时区问题
+(function () {
+  const origFetch = window.fetch.bind(window);
+  window.fetch = function (input, init) {
+    const url = typeof input === 'string' ? input : (input && input.url) || '';
+    const method = ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+    const p = origFetch(input, init);
+    if (method !== 'POST' || !/\/comment(\?|$)/.test(url)) return p;
+
+    return p.then(async (res) => {
+      if (!res.ok) return res;
+      try {
+        const data = await res.clone().json();
+        const c = data && data.data;
+        if (c && c.time && typeof c.insertedAt === 'string' && c.insertedAt.indexOf(' ') > -1) {
+          // 服务端给的是无时区的 UTC 墙上时间，按 time 字段（毫秒时间戳）还原成 ISO
+          data.data.insertedAt = new Date(c.time).toISOString();
+          return new Response(JSON.stringify(data), {
+            status: res.status,
+            headers: { 'Content-Type': 'application/json' }
+          });
+        }
+      } catch (e) {}
+      return res;
+    });
+  };
+})();
+
 // 缓存 & 分页 
 window.cachedIssues = [];
 window.currentPage = 1;
