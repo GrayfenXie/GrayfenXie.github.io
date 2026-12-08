@@ -391,15 +391,70 @@
         </div>
     </div>
     <script>
-        (function () {
+        (async function () {
             const key = 'grayfen_log_sent';
             const now = Date.now();
             const last = +localStorage.getItem(key) || 0;
-            if (now - last > 0.5 * 60 * 60 * 1000) {
-                // 页面设了 no-referrer，Referer 不会带上，这里显式传当前路径
-                fetch('/api/log?path=' + encodeURIComponent(location.pathname));
-                localStorage.setItem(key, now);
+            if (now - last <= 0.5 * 60 * 60 * 1000) return;
+
+            // 设备指纹：不含 IP，用于跨网络识别同一台设备
+            async function deviceFp() {
+                const cached = localStorage.getItem('grayfen_dfp');
+                if (cached) return cached;
+                const gl = (function () {
+                    try {
+                        const c = document.createElement('canvas');
+                        const g = c.getContext('webgl');
+                        const d = g && g.getExtension('WEBGL_debug_renderer_info');
+                        return d ? g.getParameter(d.UNMASKED_RENDERER_WEBGL) : '';
+                    } catch (e) { return ''; }
+                })();
+                const canvas = (function () {
+                    try {
+                        const c = document.createElement('canvas');
+                        const g = c.getContext('2d');
+                        g.textBaseline = 'top';
+                        g.font = '14px Arial';
+                        g.fillStyle = '#f60';
+                        g.fillRect(0, 0, 80, 20);
+                        g.fillStyle = '#069';
+                        g.fillText('grayfen-device-fp', 2, 2);
+                        return c.toDataURL().slice(-80);
+                    } catch (e) { return ''; }
+                })();
+                const raw = [
+                    navigator.userAgent,
+                    screen.width + 'x' + screen.height + 'x' + screen.colorDepth,
+                    window.devicePixelRatio || 1,
+                    (function () {
+                        try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { return ''; }
+                    })(),
+                    navigator.language || '',
+                    navigator.platform || '',
+                    navigator.hardwareConcurrency || '',
+                    navigator.deviceMemory || '',
+                    gl,
+                    canvas
+                ].join('|');
+                const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
+                const fp = Array.prototype.map
+                    .call(new Uint8Array(buf), function (b) { return ('0' + b.toString(16)).slice(-2); })
+                    .join('')
+                    .slice(0, 32);
+                localStorage.setItem('grayfen_dfp', fp);
+                return fp;
             }
+
+            let fp = '';
+            try {
+                if (window.crypto && crypto.subtle && typeof crypto.subtle.digest === 'function') {
+                    fp = await deviceFp();
+                }
+            } catch (e) { fp = ''; }
+
+            // 页面设了 no-referrer，Referer 不会带上，这里显式传当前路径
+            fetch('/api/log?path=' + encodeURIComponent(location.pathname) + (fp ? '&fp=' + fp : ''));
+            localStorage.setItem(key, now);
         })();
     </script>
     <div class="ip-mascot" id="ipMascot"></div>

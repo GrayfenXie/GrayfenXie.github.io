@@ -61,29 +61,66 @@ async function saveVisit(row) {
   }
   const sql = neon(url);
 
-  // 按 IP 去重：窗口内已有记录就不再插入，一条语句完成，避免并发漏判
+  try {
+    return await insertVisit(sql, row, true);
+  } catch (e) {
+    // 42703 = fp 字段不存在（还没跑迁移），退回不写 fp 的旧语句
+    if (e.code === '42703' && /fp/.test(e.message || '')) {
+      console.warn('visits.fp 字段不存在，先按旧结构写入');
+      return await insertVisit(sql, row, false);
+    }
+    throw e;
+  }
+}
+
+async function insertVisit(sql, row, withFp) {
+  const useFp = withFp && row.fp;
+
+  // 去重：有指纹按指纹，没有指纹按 IP；窗口内已有记录就不再插入
   if (DEDUPE_MINUTES > 0) {
-    const rows = await sql`
-      INSERT INTO visits (ip, ua, referer, path, country, province, city, isp)
-      SELECT ${row.ip}, ${row.ua}, ${row.referer}, ${row.path},
-             ${row.country}, ${row.province}, ${row.city}, ${row.isp}
-      WHERE NOT EXISTS (
-        SELECT 1 FROM visits
-        WHERE ip = ${row.ip}
-          AND created_at > now() - make_interval(mins => ${DEDUPE_MINUTES})
-      )
-      RETURNING id
-    `;
+    const rows = useFp
+      ? await sql`
+          INSERT INTO visits (ip, ua, referer, path, country, province, city, isp, fp)
+          SELECT ${row.ip}, ${row.ua}, ${row.referer}, ${row.path},
+                 ${row.country}, ${row.province}, ${row.city}, ${row.isp}, ${row.fp}
+          WHERE NOT EXISTS (
+            SELECT 1 FROM visits
+            WHERE fp = ${row.fp}
+              AND created_at > now() - make_interval(mins => ${DEDUPE_MINUTES})
+          )
+          RETURNING id
+        `
+      : await sql`
+          INSERT INTO visits (ip, ua, referer, path, country, province, city, isp)
+          SELECT ${row.ip}, ${row.ua}, ${row.referer}, ${row.path},
+                 ${row.country}, ${row.province}, ${row.city}, ${row.isp}
+          WHERE NOT EXISTS (
+            SELECT 1 FROM visits
+            WHERE ip = ${row.ip}
+              AND created_at > now() - make_interval(mins => ${DEDUPE_MINUTES})
+          )
+          RETURNING id
+        `;
     return rows.length ? 'ok' : 'duplicate';
   }
 
-  await sql`
-    INSERT INTO visits (ip, ua, referer, path, country, province, city, isp)
-    VALUES (
-      ${row.ip}, ${row.ua}, ${row.referer}, ${row.path},
-      ${row.country}, ${row.province}, ${row.city}, ${row.isp}
-    )
-  `;
+  if (useFp) {
+    await sql`
+      INSERT INTO visits (ip, ua, referer, path, country, province, city, isp, fp)
+      VALUES (
+        ${row.ip}, ${row.ua}, ${row.referer}, ${row.path},
+        ${row.country}, ${row.province}, ${row.city}, ${row.isp}, ${row.fp}
+      )
+    `;
+  } else {
+    await sql`
+      INSERT INTO visits (ip, ua, referer, path, country, province, city, isp)
+      VALUES (
+        ${row.ip}, ${row.ua}, ${row.referer}, ${row.path},
+        ${row.country}, ${row.province}, ${row.city}, ${row.isp}
+      )
+    `;
+  }
   return 'ok';
 }
 
@@ -107,11 +144,21 @@ export default async function handler(req) {
 
   const geo = await getIpGeo(ip);
 
+  // 设备指纹：前端算好的 32 位十六进制，只认这个格式，避免写入脏数据
+  let fp = null;
+  try {
+    const raw = (new URL(req.url).searchParams.get('fp') || '').trim().toLowerCase();
+    if (/^[0-9a-f]{32}$/.test(raw)) fp = raw;
+  } catch (e) {
+    /* 忽略解析失败 */
+  }
+
   const row = {
     ip,
     ua,
     referer,
     path,
+    fp,
     country: geo?.country || null,
     province: geo?.province || null,
     city: geo?.city || null,
