@@ -474,10 +474,13 @@ a {
     z-index: 1;
 }
 
-/* 展开评论区的那条随笔提升层级，避免 Waline 的 emoji 弹层被后面的 .aissue 盖住 */
-/* #issue-list .aissue.waline-open {
-    z-index: 99;
-} */
+/* 展开评论区的那条随笔提升层级，避免 Waline 的 emoji 弹层被后面的 .aissue 盖住。
+   取值夹在两者之间：高于普通卡片的 1，低于移动端菜单（8）和固定导航 #subNav（9），
+   否则整张卡片会连同 emoji 弹层一起盖住顶部导航。 */
+#issue-list .aissue.waline-open {
+    z-index: 7;
+    overflow: visible;
+}
 
 #issue-list .issue-body {
     color: var(--mainword-color);
@@ -1056,9 +1059,10 @@ textarea {
     z-index: 1;
 }
 
-/* 展开评论区的视频卡片：抬高层级 + 放开裁剪，避免 Waline 弹层被后面的卡片盖住或被自身裁掉 */
+/* 展开评论区的视频卡片：抬高层级 + 放开裁剪，避免 Waline 弹层被后面的卡片盖住或被自身裁掉。
+   层级与随笔卡片一致：高于普通卡片（1），低于移动端菜单（8）和固定导航 #subNav（9）。 */
 .guitar-item.waline-open {
-    z-index: 99;
+    z-index: 7;
     overflow: visible;
 }
 
